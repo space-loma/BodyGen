@@ -29,6 +29,7 @@ def main_loop(FLAGS):
     start_epoch = int(FLAGS.epoch) if FLAGS.epoch.isnumeric() else FLAGS.epoch
 
     """create agent"""
+    #实例化智能体，传入的cfg（配置）决定了训练的是什么构型（walker、hopper等等）以及transformer的层数等等
     agent = BodyGenAgent(cfg=cfg, dtype=dtype, device=device, seed=cfg.seed, num_threads=FLAGS.num_threads, training=True, checkpoint=start_epoch)    
 
     if FLAGS.render:

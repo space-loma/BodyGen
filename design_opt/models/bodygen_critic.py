@@ -1,3 +1,14 @@
+"""
+BodyGenValue: Value function network for robot body generation.
+
+This module estimates the expected return (value) for each design stage:
+- Skeleton transform stage: Value of morphology structure decisions
+- Attribute transform stage: Value of body parameter adjustments
+- Execution stage: Value of control policies
+
+Uses separate transformer encoders and value heads for each stage.
+"""
+
 import torch.nn as nn
 import torch
 import numpy as np
@@ -12,18 +23,15 @@ import logging
 
 
 class BodyGenValue(nn.Module):
-    def __init__(self, cfg, agent):
         super().__init__()
         self.cfg = cfg
         self.agent = agent
         self.state_dim = agent.state_dim
         if not agent.cfg.uni_obs_norm:
-            # self.norm = RunningNorm(self.state_dim)
             self.skel_norm = RunningNorm(self.state_dim)
             self.attr_norm = RunningNorm(self.state_dim)
             self.control_norm = RunningNorm(self.state_dim)
         else:
-            # self.norm = None
             self.skel_norm = self.attr_norm = self.control_norm = None
         cur_dim = self.state_dim
         
@@ -34,20 +42,17 @@ class BodyGenValue(nn.Module):
         cur_dim = self.control_transformer.out_dim
             
         if 'mlp' in cfg:
-            # self.mlp = MLP(cur_dim, cfg['mlp'], cfg['htype'])
             self.skel_mlp = MLP(cur_dim, cfg['mlp'], cfg['htype'])
             self.attr_mlp = MLP(cur_dim, cfg['mlp'], cfg['htype'])
             self.control_mlp = MLP(cur_dim, cfg['mlp'], cfg['htype'])
             cur_dim = self.control_mlp.out_dim
         else:
             self.skel_mlp = self.attr_mlp = self.control_mlp = None
-        
-        # self.value_head = nn.Linear(cur_dim, 1)
+
         self.skel_value_head = nn.Linear(cur_dim, 1)
         self.attr_value_head = nn.Linear(cur_dim, 1)
         self.control_value_head = nn.Linear(cur_dim, 1)
-        
-        # init_fc_weights(self.value_head)
+
         init_fc_weights(self.skel_value_head)
         init_fc_weights(self.attr_value_head)
         init_fc_weights(self.control_value_head)

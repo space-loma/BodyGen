@@ -1,10 +1,11 @@
 import numpy as np
 import os
 import os.path as osp
-from gym import utils
+from gymnasium import utils
 from khrylib.rl.envs.common.mujoco_env_gym import MujocoEnv
 from khrylib.robot.xml_robot import Robot
 from khrylib.utils import get_single_body_qposaddr, get_graph_fc_edges
+import mujoco
 import shutil
 
 
@@ -95,7 +96,6 @@ class GapEnv(MujocoEnv, utils.EzPickle):
         design_params = in_design_params
         for params, body in zip(design_params, self.robot.bodies):
             body.set_params(params, pad_zeros=True, map_params=True)
-            # new_params = body.get_params([], pad_zeros=True, demap_params=True)
             body.sync_node()
 
         xml_str = self.robot.export_xml_string()
@@ -116,8 +116,11 @@ class GapEnv(MujocoEnv, utils.EzPickle):
         assert a.shape[0] == len(self.robot.bodies)
         for body, body_a in zip(self.robot.bodies[1:], a[1:]):
             aname = body.get_actuator_name()
-            aind = self.model.actuator_names.index(aname)
-            ctrl[aind] = body_a
+            try:
+                aind = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, aname)
+                ctrl[aind] = body_a
+            except ValueError:
+                pass
         return ctrl        
 
     def step(self, a):
@@ -165,7 +168,7 @@ class GapEnv(MujocoEnv, utils.EzPickle):
             assert np.all(a[:, self.control_action_dim:] == 0)
             control_a = a[:, :self.control_action_dim]
             ctrl = self.action_to_control(control_a)
-            posbefore = self.sim.data.qpos[0]
+            posbefore = self.data.qpos[0]
 
             try:
                 self.do_simulation(ctrl, self.frame_skip)
@@ -173,11 +176,10 @@ class GapEnv(MujocoEnv, utils.EzPickle):
                 print(self.cur_xml_str)
                 return self._get_obs(), 0, True, False, {'use_transform_action': False, 'stage': 'execution'}
 
-            posafter, height, ang = self.sim.data.qpos[0:3]
+            posafter, height, ang = self.data.qpos[0:3]
             alive_bonus = self.cfg.reward_specs.get('alive_bonus', 0.0)
             reward = (posafter - posbefore) / self.dt
             reward += alive_bonus
-            # reward -= 1e-3 * np.square(a).sum()
             scale = self.cfg.reward_specs.get('exec_reward_scale', 1.0)
             reward *= scale
 
@@ -213,9 +215,10 @@ class GapEnv(MujocoEnv, utils.EzPickle):
     def get_sim_obs(self):
         obs = []
         if 'root_offset' in self.sim_specs:
-            root_pos = self.data.body_xpos[self.model._body_name2id[self.robot.bodies[0].name]]
-            
-        phase_ob = [(self.sim.data.qpos[0]) / 3.2 - int((self.sim.data.qpos[0]) / 3.2)]
+            root_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, self.robot.bodies[0].name)
+            root_pos = self.data.body(root_body_id).xpos
+
+        phase_ob = [(self.data.qpos[0]) / 3.2 - int((self.data.qpos[0]) / 3.2)]
         for i, body in enumerate(self.robot.bodies):
             qvel = self.data.qvel.copy()
             if self.clip_qvel:
@@ -226,9 +229,9 @@ class GapEnv(MujocoEnv, utils.EzPickle):
                 qs, qe = get_single_body_qposaddr(self.model, body.name)
                 assert qe - qs == 1
                 obs_i = [phase_ob, self.data.qpos[qs:qe], np.zeros(1), qvel[qs:qe], np.zeros(2)]
-                # print(qs)
             if 'root_offset' in self.sim_specs:
-                offset = self.data.body_xpos[self.model._body_name2id[body.name]][[0, 2]] - root_pos[[0, 2]]
+                body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body.name)
+                offset = self.data.body(body_id).xpos[[0, 2]] - root_pos[[0, 2]]
                 obs_i.append(offset)
             obs_i = np.concatenate(obs_i)
             obs.append(obs_i)
@@ -334,7 +337,6 @@ class GapEnv(MujocoEnv, utils.EzPickle):
                 has_contact = False
                 for contact in self.data.contact[:self.data.ncon]:
                     g1, g2 = contact.geom1, contact.geom2
-                    # print(f'g1: {g1} g2: {g2}')
                     if g1 in self.ground_geoms or g2 in self.ground_geoms:
                         has_contact = True
                         break

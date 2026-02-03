@@ -1,3 +1,10 @@
+"""
+Config: Configuration management for BodyGen training.
+
+Loads configuration from YAML files and CLI flags, sets up output directories,
+and provides access to all training, environment, and model parameters.
+"""
+
 import yaml
 import os
 import glob
@@ -5,6 +12,7 @@ import numpy as np
 
 
 class Config:
+    """Configuration class that loads and manages all training parameters."""
 
     def __init__(self, FLAG, project_path, base_dir=None):
         cfg_id = FLAG.cfg

@@ -1,3 +1,16 @@
+"""
+BodyGenPolicy: Policy network for robot body generation.
+
+This module implements a three-stage policy network for co-designing robot
+body morphology and controller:
+
+1. Skeleton Transform Stage: Decides to add/remove body parts (discrete action)
+2. Attribute Transform Stage: Adjusts body parameters (continuous action)
+3. Execution Stage: Generates motor control signals (continuous action)
+
+Each stage uses a Transformer encoder to process graph-structured body observations.
+"""
+
 from collections import defaultdict
 from khrylib.utils.torch import LongTensor
 import torch.nn as nn

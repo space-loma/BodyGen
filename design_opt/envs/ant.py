@@ -1,11 +1,11 @@
 import numpy as np
-from gym import utils
+from gymnasium import utils
 from khrylib.rl.envs.common.mujoco_env_gym import MujocoEnv
 from khrylib.robot.xml_robot import Robot
 from khrylib.utils import get_single_body_qposaddr, get_graph_fc_edges
 from khrylib.utils.transformation import quaternion_matrix
 from copy import deepcopy
-import mujoco_py
+import mujoco
 import time
 import os
 
@@ -104,9 +104,11 @@ class AntEnv(MujocoEnv, utils.EzPickle):
         assert a.shape[0] == len(self.robot.bodies)
         for body, body_a in zip(self.robot.bodies[1:], a[1:]):
             aname = body.get_actuator_name()
-            if aname in self.model.actuator_names:
-                aind = self.model.actuator_names.index(aname)
+            try:
+                aind = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, aname)
                 ctrl[aind] = body_a
+            except ValueError:
+                pass  # actuator not found
         return ctrl        
 
     def step(self, a):
@@ -205,8 +207,9 @@ class AntEnv(MujocoEnv, utils.EzPickle):
     def get_sim_obs(self):
         obs = []
         if 'root_offset' in self.sim_specs:
-            root_pos = self.data.body_xpos[self.model._body_name2id[self.robot.bodies[0].name]]
-            
+            root_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, self.robot.bodies[0].name)
+            root_pos = self.data.body(root_body_id).xpos
+
         for i, body in enumerate(self.robot.bodies):
             qvel = self.data.qvel.copy()
             if self.clip_qvel:
@@ -218,11 +221,11 @@ class AntEnv(MujocoEnv, utils.EzPickle):
                 if qe - qs >= 1:
                     assert qe - qs == 1
                     obs_i = [np.zeros(11), self.data.qpos[qs:qe], qvel[qs-1:qe-1]]
-                    # print(qs)
                 else:
                     obs_i = [np.zeros(13)]
             if 'root_offset' in self.sim_specs:
-                offset = self.data.body_xpos[self.model._body_name2id[body.name]][[0, 2]] - root_pos[[0, 2]]
+                body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body.name)
+                offset = self.data.body(body_id).xpos[[0, 2]] - root_pos[[0, 2]]
                 obs_i.append(offset)
             obs_i = np.concatenate(obs_i)
             obs.append(obs_i)
@@ -342,9 +345,7 @@ class AntEnv(MujocoEnv, utils.EzPickle):
         return self._get_obs()
 
     def viewer_setup(self):
-        # self.viewer.cam.trackbodyid = 2
         self.viewer.cam.distance = 10
-        # self.viewer.cam.lookat[2] = 1.15
-        self.viewer.cam.lookat[:2] = self.data.qpos[:2] 
+        self.viewer.cam.lookat[:2] = self.data.qpos[:2]
         self.viewer.cam.elevation = -10
         self.viewer.cam.azimuth = 110

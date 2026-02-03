@@ -1,3 +1,14 @@
+"""
+BodyGenAgent: Training agent for robot body generation using PPO.
+
+This agent implements the proximal policy optimization (PPO) algorithm
+for co-designing robot morphology and controller. It supports:
+- Multi-threaded trajectory sampling
+- Separated value estimation for design and control stages
+- Checkpoint loading/saving for training resumption
+- Visualization of trained policies
+"""
+
 import math
 import pickle
 import time
@@ -16,7 +27,17 @@ from torch.optim.lr_scheduler import LambdaLR
 
 import wandb
 
+
 def tensorfy(np_list, device=torch.device('cpu')):
+    """Convert numpy arrays to tensors, handling nested structures.
+
+    Args:
+        np_list: List of numpy arrays or nested lists
+        device: Target torch device
+
+    Returns:
+        Nested list of torch tensors on specified device
+    """
     if isinstance(np_list[0], list):
         return [[torch.tensor(x).to(device) if i <= 1 or i == 4 or i >= 7 else x for i, x in enumerate(y)] for y in np_list]
     else:
@@ -24,6 +45,7 @@ def tensorfy(np_list, device=torch.device('cpu')):
 
 
 class BodyGenAgent(AgentPPO):
+    """PPO agent for robot body generation training."""
 
     def __init__(self, cfg, dtype, device, seed, num_threads, training=True, checkpoint=0):
         self.cfg = cfg
@@ -146,13 +168,15 @@ class BodyGenAgent(AgentPPO):
         if pid > 0:
             torch.manual_seed(torch.randint(0, 5000, (1,)) * pid)
             if hasattr(self.env, 'np_random'):
-                self.env.np_random.seed(self.env.np_random.randint(5000) * pid)
+                # NumPy 1.17+ uses Generator.choose() instead of seed()
+                seed = int(self.env.np_random.integers(0, 5000) * pid)
+                self.env.np_random = np.random.default_rng(seed)
         
         memory = Memory()
         logger = self.logger_cls(**self.logger_kwargs)
 
         while logger.num_steps < min_batch_size:
-            state = self.env.reset()
+            state, _ = self.env.reset()
             logger.start_episode(self.env)
         
             while True:
@@ -527,7 +551,7 @@ class BodyGenAgent(AgentPPO):
             self.obs_norm.to('cpu')
         
         for _ in range(num_episode):
-            state = env.reset()
+            state, _ = env.reset()
 
             env._get_viewer('human')._paused = paused
             env.render()

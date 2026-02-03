@@ -1,13 +1,12 @@
 torch
-gym==0.15.4
+gymnasium>=0.29.0
 numpy<1.23.0
 opencv-python
 glfw
 pyyaml
 tensorboard
 lxml
-cython<3
-mujoco-py<2.2,>=2.1
+mujoco>=3.4.0
 torch-geometric==2.4.0
 hydra-core==1.1.1
 hydra-submitit-launcher==1.1.5

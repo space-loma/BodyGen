@@ -1,9 +1,9 @@
-from gym import spaces
-from gym.utils import seeding
+from gymnasium import spaces
+from gymnasium.utils import seeding
 import numpy as np
 from os import path
 from pathlib import Path
-import mujoco_py
+import mujoco
 from khrylib.rl.envs.common.mjviewer import MjViewer
 
 DEFAULT_SIZE = 500
@@ -11,6 +11,7 @@ DEFAULT_SIZE = 500
 
 class MujocoEnv:
     """Superclass for all MuJoCo environments.
+    Adapted for MuJoCo 3.x
     """
 
     def __init__(self, fullpath, frame_skip):
@@ -20,9 +21,8 @@ class MujocoEnv:
             if not path.exists(fullpath):
                 raise IOError("File %s does not exist" % fullpath)
         self.frame_skip = frame_skip
-        self.model = mujoco_py.load_model_from_path(fullpath)
-        self.sim = mujoco_py.MjSim(self.model)
-        self.data = self.sim.data
+        self.model = mujoco.MjModel.from_xml_path(fullpath)
+        self.data = mujoco.MjData(self.model)
         self.viewer = None
         self._viewers = {}
         self.obs_dim = None
@@ -36,8 +36,8 @@ class MujocoEnv:
             'video.frames_per_second': int(np.round(1.0 / self.dt))
         }
 
-        self.init_qpos = self.sim.data.qpos.ravel().copy()
-        self.init_qvel = self.sim.data.qvel.ravel().copy()
+        self.init_qpos = self.data.qpos.ravel().copy()
+        self.init_qvel = self.data.qvel.ravel().copy()
         self.prev_qpos = None
         self.prev_qvel = None
         self.seed()
@@ -82,8 +82,8 @@ class MujocoEnv:
 
     # -----------------------------
 
-    def reset(self):
-        self.sim.reset()
+    def reset(self, seed=None, options=None):
+        mujoco.mj_resetData(self.model, self.data)
         self.cur_t = 0
         ob = self.reset_model()
         old_viewer = self.viewer
@@ -91,24 +91,28 @@ class MujocoEnv:
             self.viewer = v
             self.viewer_setup(mode)
         self.viewer = old_viewer
-        return ob
+        # gymnasium reset returns (observation, info)
+        return ob, {}
 
     def set_state(self, qpos, qvel):
         assert qpos.shape == (self.model.nq,) and qvel.shape == (self.model.nv,)
-        old_state = self.sim.get_state()
-        new_state = mujoco_py.MjSimState(old_state.time, qpos, qvel,
-                                         old_state.act, old_state.udd_state)
-        self.sim.set_state(new_state)
-        self.sim.forward()
+        self.data.qpos[:] = qpos
+        self.data.qvel[:] = qvel
+        self.data.time = 0.0
+        self.forward()
+
+    def forward(self):
+        """Run forward dynamics with mujoco 3.x API"""
+        mujoco.mj_step(self.model, self.data)
 
     @property
     def dt(self):
         return self.model.opt.timestep * self.frame_skip
 
     def do_simulation(self, ctrl, n_frames):
-        self.sim.data.ctrl[:] = ctrl
+        self.data.ctrl[:] = ctrl
         for _ in range(n_frames):
-            self.sim.step()
+            self.forward()
 
     def render(self, mode='human', width=DEFAULT_SIZE, height=DEFAULT_SIZE):
         if mode == 'image':
@@ -130,9 +134,12 @@ class MujocoEnv:
         self.viewer = self._viewers.get(mode)
         if self.viewer is None:
             if mode == 'human':
-                self.viewer = MjViewer(self.sim)
+                # For human mode, use passive viewer for full interactivity
+                self.viewer = MjViewer(self.model, self.data, use_passive=True)
+                # Initialize the viewer to get the window
+                self.viewer._init_passive_viewer()
             elif mode == 'image':
-                self.viewer = mujoco_py.MjRenderContextOffscreen(self.sim, 0)
+                self.viewer = mujoco.Renderer(self.model, height, width)
             self._viewers[mode] = self.viewer
         self.viewer_setup(mode)
         return self.viewer
@@ -141,22 +148,24 @@ class MujocoEnv:
         self._get_viewer('human').custom_key_callback = key_func
 
     def get_body_com(self, body_name):
-        return self.data.get_body_xpos(body_name)
+        body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
+        return self.data.body(body_id).xpos
 
     def state_vector(self):
         return np.concatenate([
-            self.sim.data.qpos.flat,
-            self.sim.data.qvel.flat
+            self.data.qpos.flat,
+            self.data.qvel.flat
         ])
 
     def vec_body2world(self, body_name, vec):
-        body_xmat = self.data.get_body_xmat(body_name)
+        body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
+        body_xmat = self.data.body(body_id).xmat.reshape(3, 3)
         vec_world = (body_xmat @ vec[:, None]).ravel()
         return vec_world
 
     def pos_body2world(self, body_name, pos):
-        body_xpos = self.data.get_body_xpos(body_name)
-        body_xmat = self.data.get_body_xmat(body_name)
+        body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
+        body_xpos = self.data.body(body_id).xpos
+        body_xmat = self.data.body(body_id).xmat.reshape(3, 3)
         pos_world = (body_xmat @ pos[:, None]).ravel() + body_xpos
         return pos_world
-

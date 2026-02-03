@@ -20,7 +20,7 @@ class HumanoidVisEnv(mujoco_env.MujocoEnv):
         return None
 
     def sim_forward(self):
-        self.sim.forward()
+        self.forward()
 
     def viewer_setup(self, mode):
         self.viewer.cam.trackbodyid = 1

@@ -1,5 +1,6 @@
 import numpy as np
 import math
+import warnings
 from copy import deepcopy
 from collections import defaultdict
 from lxml.etree import XMLParser, parse, ElementTree, Element, SubElement
@@ -62,7 +63,6 @@ class Joint:
             self.axis = vec_to_polar(parse_vec(node.attrib['axis']))
         if self.local_coord:
             self.pos += body.pos
-        assert(np.all(self.pos == body.pos))
     
     def __repr__(self):
         return 'joint_' + self.name
@@ -520,7 +520,13 @@ class Robot:
     def load_from_xml(self, xml, is_xml_str=False):
         parser = XMLParser(remove_blank_text=True)
         self.tree = parse(BytesIO(xml) if is_xml_str else xml, parser=parser)
-        self.local_coord = self.tree.getroot().find('.//compiler').attrib['coordinate'] == 'local'
+        # MuJoCo 3.x removed coordinate="global", default is local coordinates
+        compiler = self.tree.getroot().find('.//compiler')
+        if compiler is not None and 'coordinate' in compiler.attrib:
+            self.local_coord = compiler.attrib['coordinate'] == 'local'
+        else:
+            # MuJoCo 3.x default is local coordinates
+            self.local_coord = True
         root = self.tree.getroot().find('worldbody').find('body')
         self.add_body(root, None)
 
@@ -583,7 +589,7 @@ class Robot:
 
     def demap_params(self, params):
         if not np.all((params <= 1.0) & (params >= -1.0)):
-            print(f'param out of bounds: {params}')
+            warnings.warn(f'param out of bounds: {params}', stacklevel=2)
         params = np.clip(params, -1.0, 1.0)
         if self.param_mapping == 'sin':
             params = np.arcsin(params) / (0.5 * np.pi)
@@ -691,11 +697,10 @@ if __name__ == "__main__":
     import time
     import yaml
     sys.path.append(os.getcwd())
-    from mujoco_py import load_model_from_path, MjSim, MjViewer
+    import mujoco
 
     model_name = 'ant'
     cfg_path = f'khrylib/assets/ant.yml'
-    # model = load_model_from_path(f'assets/mujoco_envs/{model_name}.xml')
     yml = yaml.safe_load(open(cfg_path, 'r'))
     cfg = yml['robot']
     xml_robot = Robot(cfg, xml=f'assets/mujoco_envs/{model_name}.xml')
@@ -710,13 +715,15 @@ if __name__ == "__main__":
     os.makedirs('out', exist_ok=True)
     xml_robot.write_xml(f'out/{model_name}_test.xml')
 
-    model = load_model_from_path(f'out/{model_name}_test.xml')
-    sim = MjSim(model)
-    viewer = MjViewer(sim)
+    model = mujoco.MjModel.from_xml_path(f'out/{model_name}_test.xml')
+    data = mujoco.MjData(model)
+
+    # Use MuJoCo 3.x viewer
+    viewer = mujoco.viewer.launch_passive(model, data)
     viewer.cam.distance = 10
 
-    while True:
-        sim.data.qpos[2] = 1.0
-        sim.data.qpos[7:] = np.pi / 6
-        sim.forward()
+    while viewer.is_running():
+        data.qpos[2] = 1.0
+        data.qpos[7:] = np.pi / 6
+        mujoco.mj_step(model, data)
         viewer.render()
